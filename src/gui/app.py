@@ -1,6 +1,7 @@
 # main application window: sidebar navigation, page area and status bar
 import customtkinter as ctk
 
+from gui.login import LoginFrame
 from gui.tabs import GROUPS
 from gui.widgets import CARD_BG, MUTED_TEXT, PAGE_BG, SIDEBAR_BG, WARNING_TEXT, make_card
 from utils.system import is_admin
@@ -22,21 +23,41 @@ class App(ctk.CTk):
         self.minsize(950, 600)
         self.configure(fg_color=PAGE_BG)
 
-        # latest device list shared between pages (shared device dict format)
+        # latest device list and network details shared between pages
         self.devices = []
+        self.network_info = None
         self.tabs = {}
         self.nav_buttons = {}
         self.current_tab = None
+        # role of the signed-in user: "admin" sees the control page, "user" is read-only
+        self.role = None
         self.admin = is_admin()
 
+        # sign in first; the main window is built once a role is chosen
+        self.login_frame = LoginFrame(self, self.on_login)
+        self.login_frame.pack(fill="both", expand=True)
+
+    # replaces the login screen with the main window for the chosen role
+    def on_login(self, role):
+        self.role = role
+        self.login_frame.destroy()
         # column 0 is the sidebar, column 1 holds the page above the status bar
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self.build_sidebar()
         self.build_pages()
         self.build_status_bar()
-        self.show_tab(GROUPS[0][1][0].title)
+        self.show_tab(self.visible_groups()[0][1][0].title)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    # the sidebar groups and pages this role may see (admin-only pages hidden from viewers)
+    def visible_groups(self):
+        groups = []
+        for group, tab_classes in GROUPS:
+            allowed = [tc for tc in tab_classes if self.role == "admin" or not getattr(tc, "admin_only", False)]
+            if allowed:
+                groups.append((group, allowed))
+        return groups
 
     # app name, then one heading per group with a button for each page
     def build_sidebar(self):
@@ -51,7 +72,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(sidebar, text="Performance Analysis System", text_color=MUTED_TEXT,
                      font=ctk.CTkFont(size=12), anchor="w").grid(sticky="ew", padx=20, pady=(0, 8))
 
-        for group, tab_classes in GROUPS:
+        for group, tab_classes in self.visible_groups():
             ctk.CTkLabel(sidebar, text=group.upper(), text_color=MUTED_TEXT, anchor="w",
                          font=ctk.CTkFont(size=11, weight="bold")).grid(sticky="ew", padx=20, pady=(14, 2))
             for tab_class in tab_classes:
@@ -66,7 +87,7 @@ class App(ctk.CTk):
     def build_pages(self):
         self.page_area = ctk.CTkFrame(self, fg_color="transparent")
         self.page_area.grid(row=0, column=1, sticky="nsew", padx=12, pady=(12, 0))
-        for _group, tab_classes in GROUPS:
+        for _group, tab_classes in self.visible_groups():
             for tab_class in tab_classes:
                 self.tabs[tab_class.title] = tab_class(self.page_area, self)
 
@@ -93,7 +114,8 @@ class App(ctk.CTk):
 
     # shows which discovery method the last scan used; the ping sweep is flagged as limited
     def set_scan_method(self, method):
-        admin_text = "Admin: yes" if self.admin else "Admin: no"
+        role_text = "Admin" if self.role == "admin" else "Viewer"
+        admin_text = f"{role_text}  ·  {'Rights: yes' if self.admin else 'Rights: no'}"
         if method is None:
             self.scan_mode_label.configure(text=f"{admin_text}  ·  Not scanned yet", text_color=MUTED_TEXT)
         elif method == "ping sweep":
