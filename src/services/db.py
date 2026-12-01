@@ -1,4 +1,4 @@
-# sqlite storage, scan history and optional cloud sync
+# sqlite storage and scan history
 import sqlite3
 from contextlib import closing
 from pathlib import Path

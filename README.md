@@ -31,7 +31,7 @@ python src/main.py
 
 Core: network discovery, connectivity testing, network statistics, report generator, security recommendations.
 
-Bonus: GUI, dashboard charts and live latency graph, real-time monitoring, PDF export, email notifications, port scanner, packet capture, cloud storage and scan history, MAC vendor lookup, new-device alerts, network health score.
+Bonus: GUI, dashboard charts and live latency graph, real-time monitoring, PDF export, email notifications, port scanner, packet capture, scan history, MAC vendor lookup, new-device alerts, network health score.
 
 Admin/user: login with admin and viewer roles, a graphical network map (router in the center with each device around it), device naming, whitelisting, and admin controls to terminate a device's connection or limit its bandwidth.
 

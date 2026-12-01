@@ -40,7 +40,3 @@ SMTP_PORT = get_int("SMTP_PORT", 587)
 SMTP_USER = get_str("SMTP_USER")
 SMTP_PASSWORD = get_str("SMTP_PASSWORD")
 ALERT_EMAIL_TO = get_str("ALERT_EMAIL_TO")
-
-# optional cloud database credentials
-CLOUD_DB_URL = get_str("CLOUD_DB_URL")
-CLOUD_DB_KEY = get_str("CLOUD_DB_KEY")
