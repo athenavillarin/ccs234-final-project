@@ -9,6 +9,7 @@ from gui.tabs.capture_tab import CaptureTab
 from gui.tabs.security_tab import SecurityTab
 from gui.tabs.reports_tab import ReportsTab
 from gui.tabs.export_tab import ExportTab
+from gui.tabs.admin_tab import AdminTab
 
 # (sidebar heading, pages under it); the first page is shown when the app opens
 GROUPS = [
@@ -16,4 +17,5 @@ GROUPS = [
     ("Network", [DiscoveryTab, ConnectivityTab, PortScanTab]),
     ("Traffic", [MonitorTab, CaptureTab]),
     ("Analysis", [SecurityTab, ReportsTab, ExportTab]),
+    ("Control", [AdminTab]),
 ]

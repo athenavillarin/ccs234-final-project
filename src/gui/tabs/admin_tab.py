@@ -1,0 +1,252 @@
+# Admin page: manage devices found on the network (rename, whitelist, terminate, limit)
+import customtkinter as ctk
+
+from core.enforce import Enforcer, EnforcementError
+from gui.tabs.base_tab import BaseTab
+from gui.widgets import MUTED_TEXT, WARNING_TEXT, make_empty_state, make_table
+from gui.worker import run_in_background
+from services import db
+
+# (column key, heading, width) for the managed-device table
+COLUMNS = (
+    ("name", "Name", 170),
+    ("ip", "IP Address", 120),
+    ("mac", "MAC Address", 140),
+    ("status", "Status", 70),
+    ("trusted", "Whitelist", 80),
+    ("blocked", "Blocked", 80),
+    ("limit", "Limit", 90),
+)
+
+# (column key, heading, width) for the recent-actions log
+LOG_COLUMNS = (
+    ("at", "Time", 160),
+    ("action", "Action", 110),
+    ("detail", "Detail", 320),
+)
+
+
+# admin-only page that lists devices and applies policy and enforcement to them
+class AdminTab(BaseTab):
+    title = "Admin"
+    description = "Manage, whitelist, terminate or limit devices"
+    admin_only = True
+
+    # builds the action bar, device table and action log, then fills them
+    def build(self):
+        self.policies = {}
+        self.row_devices = {}
+        self.build_actions()
+        self.build_table()
+        self.build_log()
+        self.refresh()
+
+    # row of buttons that act on the selected device
+    def build_actions(self):
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(0, 10))
+        buttons = (
+            ("Rename", self.rename_selected),
+            ("Whitelist", self.toggle_trusted),
+            ("Block", self.block_selected),
+            ("Unblock", self.unblock_selected),
+            ("Limit...", self.limit_selected),
+            ("Clear limit", self.clear_limit_selected),
+        )
+        for text, command in buttons:
+            ctk.CTkButton(row, text=text, width=96, command=command).pack(side="left", padx=(0, 6))
+        self.message = ctk.CTkLabel(row, text="", text_color=MUTED_TEXT, anchor="w")
+        self.message.pack(side="left", padx=10)
+
+    # table of devices from the latest scan
+    def build_table(self):
+        frame, self.table = make_table(self, COLUMNS, height=10)
+        frame.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        self.empty_state = make_empty_state(frame, "No devices yet. Run a scan in Discovery.")
+        self.empty_state.place(relx=0.5, rely=0.5, anchor="center")
+
+    # compact log of recent admin actions
+    def build_log(self):
+        ctk.CTkLabel(self, text="Recent actions", font=ctk.CTkFont(size=14, weight="bold")).pack(
+            anchor="w", padx=16)
+        frame, self.log_table = make_table(self, LOG_COLUMNS, height=5)
+        frame.pack(fill="x", padx=16, pady=(4, 12))
+
+    # the shared enforcer, built on first use; raises EnforcementError if unavailable
+    def enforcer(self):
+        if self.app.enforcer is not None:
+            return self.app.enforcer
+        ok, reason = Enforcer.available()
+        if not ok:
+            raise EnforcementError(reason)
+        if not self.app.network_info:
+            raise EnforcementError("Network details are still loading; try again in a moment.")
+        self.app.enforcer = Enforcer.from_network_info(self.app.network_info)
+        return self.app.enforcer
+
+    # returns the selected device dict, or shows a hint and returns None
+    def selected(self):
+        selection = self.table.selection()
+        if not selection:
+            self.show_message("Select a device first.")
+            return None
+        return self.row_devices.get(selection[0])
+
+    # shows an info or error line next to the action buttons
+    def show_message(self, text, warn=False):
+        self.message.configure(text=text, text_color=WARNING_TEXT if warn else MUTED_TEXT)
+
+    # reloads policies, then repaints the device table and the action log
+    def refresh(self):
+        run_in_background(self, db.get_all_policies, on_done=self.on_policies, on_error=lambda _e: None)
+        run_in_background(self, db.get_actions, on_done=self.fill_log, on_error=lambda _e: None)
+
+    def on_policies(self, policies):
+        self.policies = policies
+        self.fill_table()
+
+    # new scan results arrived from the app
+    def on_devices_updated(self, _devices):
+        self.refresh()
+
+    # fills the device table from the app's latest devices merged with saved policy
+    def fill_table(self):
+        selected = self.table.selection()
+        self.table.delete(*self.table.get_children())
+        self.row_devices = {}
+        for device in self.app.devices:
+            policy = self.policies.get(device.get("mac"), {})
+            name = policy.get("label") or device.get("hostname") or "-"
+            limit = policy.get("rate_limit_kbps") or 0
+            values = (name, device["ip"], device.get("mac") or "-", (device.get("status") or "").upper(),
+                      "Yes" if policy.get("trusted") else "-", "Yes" if policy.get("blocked") else "-",
+                      f"{limit} kbps" if limit else "-")
+            self.table.insert("", "end", iid=device["ip"], values=values)
+            self.row_devices[device["ip"]] = device
+        if self.row_devices:
+            self.empty_state.place_forget()
+            if selected and self.table.exists(selected[0]):
+                self.table.selection_set(selected[0])
+        else:
+            self.empty_state.place(relx=0.5, rely=0.5, anchor="center")
+
+    # fills the recent-actions log, newest first
+    def fill_log(self, actions):
+        self.log_table.delete(*self.log_table.get_children())
+        for entry in actions:
+            detail = entry["detail"] or entry.get("ip") or entry.get("mac") or ""
+            self.log_table.insert("", "end", values=(entry["at"].replace("T", " "), entry["action"], detail))
+
+    # opened from the map's device popup: show this tab and select the device
+    def focus_device(self, device):
+        if self.table.exists(device["ip"]):
+            self.table.selection_set(device["ip"])
+            self.table.see(device["ip"])
+
+    # --- actions -----------------------------------------------------------
+
+    # renames the selected device and stores the friendly name by mac
+    def rename_selected(self):
+        device = self.selected()
+        if not device:
+            return
+        if not device.get("mac"):
+            return self.show_message("This device has no MAC address to name.", warn=True)
+        dialog = ctk.CTkInputDialog(text=f"Name for {device['ip']}:", title="Rename device")
+        name = dialog.get_input()
+        if name is None:
+            return
+        db.set_label(device["mac"], name)
+        db.log_action("rename", device["mac"], device["ip"], f"named '{name.strip()}'")
+        self.after_change(f"Renamed {device['ip']}")
+
+    # whitelists or un-whitelists the selected device
+    def toggle_trusted(self):
+        device = self.selected()
+        if not device or not self.require_mac(device):
+            return
+        now_trusted = not self.policies.get(device["mac"], {}).get("trusted")
+        db.set_trusted(device["mac"], now_trusted)
+        db.log_action("whitelist", device["mac"], device["ip"], "added" if now_trusted else "removed")
+        self.after_change(f"{'Whitelisted' if now_trusted else 'Un-whitelisted'} {device['ip']}")
+
+    # terminates the selected device's connection
+    def block_selected(self):
+        device = self.selected()
+        if not device or not self.require_mac(device):
+            return
+        self.run_enforcement(device, "block",
+                             lambda enf: enf.block(device["ip"], device["mac"]),
+                             set_blocked=True, note="connection terminated")
+
+    # restores a blocked device
+    def unblock_selected(self):
+        device = self.selected()
+        if not device or not self.require_mac(device):
+            return
+        self.run_enforcement(device, "unblock",
+                             lambda enf: enf.restore(device["ip"]),
+                             set_blocked=False, set_limit=0, note="connection restored")
+
+    # caps the selected device's bandwidth to a value the admin types in
+    def limit_selected(self):
+        device = self.selected()
+        if not device or not self.require_mac(device):
+            return
+        dialog = ctk.CTkInputDialog(text=f"Bandwidth limit for {device['ip']} (kbps):", title="Limit bandwidth")
+        raw = dialog.get_input()
+        if raw is None:
+            return
+        try:
+            kbps = int(raw)
+            if kbps <= 0:
+                raise ValueError
+        except ValueError:
+            return self.show_message("Enter a positive number of kbps.", warn=True)
+        self.run_enforcement(device, "limit",
+                             lambda enf: enf.limit(device["ip"], device["mac"], kbps),
+                             set_limit=kbps, note=f"limited to {kbps} kbps")
+
+    # removes a bandwidth limit and stops throttling the device
+    def clear_limit_selected(self):
+        device = self.selected()
+        if not device or not self.require_mac(device):
+            return
+        self.run_enforcement(device, "clear limit",
+                             lambda enf: enf.restore(device["ip"]),
+                             set_limit=0, note="limit cleared")
+
+    # --- helpers -----------------------------------------------------------
+
+    # shows a warning and returns False when a device has no usable mac
+    def require_mac(self, device):
+        if device.get("mac"):
+            return True
+        self.show_message("This device has no MAC address; it cannot be managed.", warn=True)
+        return False
+
+    # runs a network action in the background, then updates policy, log and views
+    def run_enforcement(self, device, action, call, set_blocked=None, set_limit=None, note=""):
+        self.show_message(f"Applying {action} to {device['ip']}...")
+
+        def work():
+            call(self.enforcer())
+
+        def done(_result):
+            if set_blocked is not None:
+                db.set_blocked(device["mac"], set_blocked)
+            if set_limit is not None:
+                db.set_rate_limit(device["mac"], set_limit)
+            db.log_action(action, device["mac"], device["ip"], note)
+            self.after_change(f"{action.capitalize()} applied to {device['ip']}")
+
+        def failed(error):
+            self.show_message(f"{action.capitalize()} failed: {error}", warn=True)
+
+        run_in_background(self, work, on_done=done, on_error=failed)
+
+    # refreshes this tab and the map after any change, and shows a status line
+    def after_change(self, message):
+        self.refresh()
+        self.app.broadcast("on_policy_changed")
+        self.show_message(message)

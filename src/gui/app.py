@@ -32,6 +32,8 @@ class App(ctk.CTk):
         # role of the signed-in user: "admin" sees the control page, "user" is read-only
         self.role = None
         self.admin = is_admin()
+        # shared enforcer, created by the admin page the first time a device is managed
+        self.enforcer = None
 
         # sign in first; the main window is built once a role is chosen
         self.login_frame = LoginFrame(self, self.on_login)
@@ -48,7 +50,21 @@ class App(ctk.CTk):
         self.build_pages()
         self.build_status_bar()
         self.show_tab(self.visible_groups()[0][1][0].title)
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        # heal poisoned arp caches and stop the monitor before the window closes
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    # restores every enforced device and stops the monitor, then closes the window
+    def on_close(self):
+        if self.enforcer is not None:
+            self.enforcer.restore_all()
+        self._on_close()
+
+    # opens the admin page focused on a device (used by the map's device popup)
+    def manage_device(self, device):
+        if self.role != "admin" or "Admin" not in self.tabs:
+            return
+        self.show_tab("Admin")
+        self.tabs["Admin"].focus_device(device)
 
     # the sidebar groups and pages this role may see (admin-only pages hidden from viewers)
     def visible_groups(self):
