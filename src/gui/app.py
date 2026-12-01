@@ -130,6 +130,11 @@ class App(ctk.CTk):
         self.devices = devices
         self.broadcast("on_devices_updated", devices)
 
+    # stores the detected network details (local ip, gateway, range) for pages like the map
+    def set_network_info(self, info):
+        self.network_info = info
+        self.broadcast("on_network_info", info)
+
     # calls method_name(*args) on every page that defines it
     def broadcast(self, method_name, *args):
         for tab in self.tabs.values():

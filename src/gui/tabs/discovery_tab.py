@@ -93,6 +93,8 @@ class DiscoveryTab(BaseTab):
     def show_network_info(self, info):
         self.local_ip = info["local_ip"]
         self.network = info["network"]
+        # share with other pages (e.g. the network map needs the gateway)
+        self.app.set_network_info(info)
         self.set_card("local_ip", info["local_ip"], info["hostname"])
         self.set_card("gateway", info["gateway"] or "Unknown", "Router" if info["gateway"] else "")
         usable_hosts = max(self.network.num_addresses - 2, 1)
