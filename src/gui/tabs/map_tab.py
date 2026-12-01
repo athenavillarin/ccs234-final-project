@@ -17,8 +17,12 @@ COLOR_UNTRUSTED = "#E0A106"
 COLOR_BLOCKED = "#C0392B"
 COLOR_DOWN = "#8A8F96"
 
-NODE_RADIUS = 26
-ROUTER_RADIUS = 34
+NODE_RADIUS = 24
+ROUTER_RADIUS = 30
+
+# vendor/hostname hints that mark a device as a phone rather than a computer
+PHONE_HINTS = ("apple", "iphone", "ipad", "samsung", "galaxy", "xiaomi", "redmi", "huawei", "honor",
+               "oppo", "vivo", "oneplus", "realme", "pixel", "android", "mobile", "infinix", "tecno", "nokia")
 
 # (color, meaning) pairs drawn in the legend
 LEGEND = (
@@ -122,11 +126,11 @@ class MapTab(BaseTab):
             node_y = center_y + radius * math.sin(angle)
             self.draw_link(canvas, center_x, center_y, node_x, node_y, device)
             self.draw_node(canvas, node_x, node_y, NODE_RADIUS, self.node_color(device),
-                           self.display_name(device), device["ip"], text_color, device)
+                           self.display_name(device), device["ip"], text_color, device, self.device_kind(device))
 
         # router drawn last so it sits on top of the links
         self.draw_node(canvas, center_x, center_y, ROUTER_RADIUS, COLOR_ROUTER,
-                       "Router", gateway, text_color, None)
+                       "Router", gateway, text_color, None, "router")
 
     # a connecting line, dashed and red when the device is blocked
     def draw_link(self, canvas, x1, y1, x2, y2, device):
@@ -134,14 +138,44 @@ class MapTab(BaseTab):
         canvas.create_line(x1, y1, x2, y2, fill=COLOR_BLOCKED if blocked else pick(("#C2CAD3", "#3A3B3E")),
                            width=2, dash=(4, 3) if blocked else None)
 
-    # a filled circle with the name above and the ip below; records its hit area
-    def draw_node(self, canvas, x, y, r, color, name, subtitle, text_color, device):
-        canvas.create_oval(x - r, y - r, x + r, y + r, fill=color, outline="")
+    # guesses whether a device is a phone or a computer from its vendor and hostname
+    def device_kind(self, device):
+        text = f"{device.get('vendor', '')} {device.get('hostname', '')}".lower()
+        return "phone" if any(hint in text for hint in PHONE_HINTS) else "pc"
+
+    # draws a device-shaped icon with the name above and the ip below; records its hit area
+    def draw_node(self, canvas, x, y, size, color, name, subtitle, text_color, device, kind):
+        drawers = {"router": self.icon_router, "phone": self.icon_phone, "pc": self.icon_pc}
+        drawers.get(kind, self.icon_pc)(canvas, x, y, size, color)
         label = name if len(name) <= 16 else name[:15] + "…"
-        canvas.create_text(x, y - r - 12, text=label, fill=text_color, font=("Segoe UI", 10, "bold"))
-        canvas.create_text(x, y + r + 12, text=subtitle, fill=text_color, font=("Segoe UI", 9))
+        canvas.create_text(x, y - size - 16, text=label, fill=text_color, font=("Segoe UI", 10, "bold"))
+        canvas.create_text(x, y + size + 16, text=subtitle, fill=text_color, font=("Segoe UI", 9))
         if device is not None:
-            self.node_hits.append((x, y, r, device))
+            self.node_hits.append((x, y, size * 1.2, device))
+
+    # monitor icon: screen, neck and base
+    def icon_pc(self, canvas, x, y, s, color):
+        canvas.create_rectangle(x - s, y - s * 0.75, x + s, y + s * 0.3, fill=color, outline="")
+        canvas.create_rectangle(x - s * 0.18, y + s * 0.3, x + s * 0.18, y + s * 0.5, fill=color, outline="")
+        canvas.create_rectangle(x - s * 0.5, y + s * 0.5, x + s * 0.5, y + s * 0.68, fill=color, outline="")
+
+    # phone icon: tall rounded body with a speaker slot and a home dot
+    def icon_phone(self, canvas, x, y, s, color):
+        canvas.create_rectangle(x - s * 0.55, y - s, x + s * 0.55, y + s, fill=color, outline="")
+        canvas.create_line(x - s * 0.15, y - s * 0.78, x + s * 0.15, y - s * 0.78,
+                           fill=self.canvas["bg"], width=2)
+        canvas.create_oval(x - s * 0.08, y + s * 0.72, x + s * 0.08, y + s * 0.88, fill=self.canvas["bg"], outline="")
+
+    # router icon: flat body with two antennas and port lights
+    def icon_router(self, canvas, x, y, s, color):
+        canvas.create_rectangle(x - s, y - s * 0.3, x + s, y + s * 0.45, fill=color, outline="")
+        for dx, tip in ((-0.45, -0.7), (0.45, 0.7)):
+            canvas.create_line(x + s * dx, y - s * 0.3, x + s * (dx + tip * 0.25), y - s, fill=color, width=3)
+            canvas.create_oval(x + s * (dx + tip * 0.25) - 3, y - s - 3,
+                               x + s * (dx + tip * 0.25) + 3, y - s + 3, fill=color, outline="")
+        for i in (-0.5, 0, 0.5):
+            canvas.create_rectangle(x + s * i - s * 0.12, y + s * 0.18, x + s * i + s * 0.12, y + s * 0.3,
+                                    fill=self.canvas["bg"], outline="")
 
     # small color-key in the top-left corner
     def draw_legend(self, canvas, text_color):
