@@ -37,9 +37,29 @@ CREATE TABLE IF NOT EXISTS known_devices (
     last_seen TEXT NOT NULL,
     last_ip TEXT NOT NULL DEFAULT '',
     hostname TEXT NOT NULL DEFAULT '',
-    vendor TEXT NOT NULL DEFAULT ''
+    vendor TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    trusted INTEGER NOT NULL DEFAULT 0,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    rate_limit_kbps INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS admin_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    action TEXT NOT NULL,
+    mac TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT ''
 );
 """
+
+# columns added to known_devices after its first release; applied to old databases
+POLICY_COLUMNS = (
+    ("label", "TEXT NOT NULL DEFAULT ''"),
+    ("trusted", "INTEGER NOT NULL DEFAULT 0"),
+    ("blocked", "INTEGER NOT NULL DEFAULT 0"),
+    ("rate_limit_kbps", "INTEGER NOT NULL DEFAULT 0"),
+)
 
 # database file in use, and whether its tables have been created yet
 db_path = config.DB_PATH
@@ -55,10 +75,20 @@ def init_db(path=None):
     connection = sqlite3.connect(db_path)
     try:
         connection.executescript(SCHEMA)
+        migrate_policy_columns(connection)
     finally:
         connection.close()
     db_ready = True
     return db_path
+
+
+# adds any missing policy column to a known_devices table from an earlier version
+def migrate_policy_columns(connection):
+    existing = {row[1] for row in connection.execute("PRAGMA table_info(known_devices)")}
+    for name, definition in POLICY_COLUMNS:
+        if name not in existing:
+            connection.execute(f"ALTER TABLE known_devices ADD COLUMN {name} {definition}")
+    connection.commit()
 
 
 # opens a new connection; each call gets its own because sqlite
@@ -156,3 +186,71 @@ def record_scan(devices, network=""):
         new_devices = select_new_devices(connection, devices)
         insert_scan(connection, devices, network)
     return new_devices
+
+
+# ensures a known_devices row exists for a mac, then sets one policy column
+def set_policy_field(mac, column, value):
+    if not mac:
+        return
+    now = now_iso()
+    with closing(connect()) as connection, connection:
+        connection.execute(
+            "INSERT OR IGNORE INTO known_devices (mac, first_seen, last_seen) VALUES (?, ?, ?)",
+            (mac, now, now))
+        connection.execute(f"UPDATE known_devices SET {column} = ? WHERE mac = ?", (value, mac))
+
+
+# sets the friendly name shown for a device
+def set_label(mac, label):
+    set_policy_field(mac, "label", label.strip())
+
+
+# marks a device as whitelisted (trusted) or not
+def set_trusted(mac, trusted):
+    set_policy_field(mac, "trusted", 1 if trusted else 0)
+
+
+# marks a device as blocked (connection terminated) or not
+def set_blocked(mac, blocked):
+    set_policy_field(mac, "blocked", 1 if blocked else 0)
+
+
+# sets a device's bandwidth cap in kbps; 0 means unlimited
+def set_rate_limit(mac, kbps):
+    set_policy_field(mac, "rate_limit_kbps", max(0, int(kbps)))
+
+
+# returns the stored policy for one mac, or safe defaults when it is unknown
+def get_policy(mac):
+    with closing(connect()) as connection:
+        row = connection.execute(
+            "SELECT label, trusted, blocked, rate_limit_kbps FROM known_devices WHERE mac = ?",
+            (mac,)).fetchone()
+    if row is None:
+        return {"label": "", "trusted": 0, "blocked": 0, "rate_limit_kbps": 0}
+    return dict(row)
+
+
+# returns {mac: policy} for every known device, for merging into scan results
+def get_all_policies():
+    with closing(connect()) as connection:
+        rows = connection.execute(
+            "SELECT mac, label, trusted, blocked, rate_limit_kbps FROM known_devices")
+        return {row["mac"]: dict(row) for row in rows}
+
+
+# records an admin action (block, rename, limit, ...) for the audit log
+def log_action(action, mac="", ip="", detail=""):
+    with closing(connect()) as connection, connection:
+        connection.execute(
+            "INSERT INTO admin_actions (at, action, mac, ip, detail) VALUES (?, ?, ?, ?, ?)",
+            (now_iso(), action, mac, ip, detail))
+
+
+# returns recent admin actions, newest first
+def get_actions(limit=200):
+    with closing(connect()) as connection:
+        rows = connection.execute(
+            "SELECT at, action, mac, ip, detail FROM admin_actions ORDER BY id DESC LIMIT ?",
+            (limit,))
+        return [dict(row) for row in rows]
