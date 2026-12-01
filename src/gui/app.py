@@ -66,6 +66,20 @@ class App(ctk.CTk):
         self.show_tab("Admin")
         self.tabs["Admin"].focus_device(device)
 
+    # ends the session: stops any enforcement, tears down the window and shows the login again
+    def logout(self):
+        if self.enforcer is not None:
+            self.enforcer.restore_all()
+            self.enforcer = None
+        for child in self.winfo_children():
+            child.destroy()
+        self.tabs = {}
+        self.nav_buttons = {}
+        self.current_tab = None
+        self.role = None
+        self.login_frame = LoginFrame(self, self.on_login)
+        self.login_frame.pack(fill="both", expand=True)
+
     # the sidebar groups and pages this role may see (admin-only pages hidden from viewers)
     def visible_groups(self):
         groups = []
@@ -98,6 +112,13 @@ class App(ctk.CTk):
                                        font=ctk.CTkFont(size=13), command=lambda t=title: self.show_tab(t))
                 button.grid(sticky="ew", padx=12, pady=1)
                 self.nav_buttons[title] = button
+
+        # an empty stretching row pushes the log out button to the bottom of the sidebar
+        bottom_row = sidebar.grid_size()[1]
+        sidebar.grid_rowconfigure(bottom_row, weight=1)
+        ctk.CTkButton(sidebar, text="Log out", height=32, corner_radius=6, fg_color="transparent",
+                      border_width=1, hover_color=NAV_HOVER, text_color=NAV_TEXT,
+                      command=self.logout).grid(row=bottom_row + 1, column=0, sticky="ew", padx=12, pady=12)
 
     # creates every page up front so scans keep running while another page is shown
     def build_pages(self):
