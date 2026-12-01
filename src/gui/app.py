@@ -36,6 +36,7 @@ class App(ctk.CTk):
         self.build_pages()
         self.build_status_bar()
         self.show_tab(GROUPS[0][1][0].title)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # app name, then one heading per group with a button for each page
     def build_sidebar(self):
@@ -117,3 +118,15 @@ class App(ctk.CTk):
     # updates the status bar message; safe to call from the gui thread only
     def set_status(self, text):
         self.status_label.configure(text=text)
+
+    # stops any active background monitor thread before closing the window
+    def _on_close(self):
+        monitor_tab = self.tabs.get("Monitor")
+        monitor = getattr(monitor_tab, "monitor", None) if monitor_tab else None
+        if monitor is not None:
+            monitor_tab.monitor = None
+            try:
+                monitor.stop()
+            except Exception:
+                pass
+        self.destroy()
