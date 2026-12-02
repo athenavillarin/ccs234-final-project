@@ -26,6 +26,11 @@ LOG_COLUMNS = (
     ("detail", "Detail", 320),
 )
 
+# button colors that mark a whitelisted, blocked or limited device, matching the map
+TRUSTED_COLOR = "#2E9E5B"
+BLOCKED_COLOR = "#C0392B"
+LIMITED_COLOR = "#E0A106"
+
 
 # admin-only page that lists devices and applies policy and enforcement to them
 class AdminTab(BaseTab):
@@ -46,24 +51,23 @@ class AdminTab(BaseTab):
         run_in_background(self, discovery.get_network_info, on_done=self.app.set_network_info,
                           on_error=lambda _e: None)
 
-    # scan button on the left, then the buttons that act on the selected device
+    # scan and rename, then the buttons that act on the selected device
     def build_actions(self):
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(fill="x", padx=16, pady=(0, 10))
         self.scan_button = ctk.CTkButton(row, text="Scan network", width=110, command=self.start_scan)
         self.scan_button.pack(side="left", padx=(0, 12))
-        buttons = (
-            ("Rename", self.rename_selected),
-            ("Whitelist", self.toggle_trusted),
-            ("Block", self.block_selected),
-            ("Unblock", self.unblock_selected),
-            ("Limit...", self.limit_selected),
-            ("Clear limit", self.clear_limit_selected),
-        )
-        for text, command in buttons:
-            ctk.CTkButton(row, text=text, width=96, command=command).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(row, text="Rename", width=96, command=self.rename_selected).pack(side="left", padx=(0, 6))
+        self.whitelist_button = ctk.CTkButton(row, text="Whitelist", width=110, command=self.on_whitelist)
+        self.whitelist_button.pack(side="left", padx=(0, 6))
+        self.block_button = ctk.CTkButton(row, text="Block", width=110, command=self.on_block)
+        self.block_button.pack(side="left", padx=(0, 6))
+        self.limit_button = ctk.CTkButton(row, text="Limit", width=140, command=self.on_limit)
+        self.limit_button.pack(side="left", padx=(0, 6))
         self.message = ctk.CTkLabel(row, text="", text_color=MUTED_TEXT, anchor="w")
         self.message.pack(side="left", padx=10)
+        # the normal button color, kept so an active button can be reset
+        self.default_button_color = self.block_button.cget("fg_color")
 
     # scans the network in the background so the admin can manage the devices it finds
     def start_scan(self):
@@ -110,6 +114,7 @@ class AdminTab(BaseTab):
         frame.pack(fill="both", expand=True, padx=16, pady=(0, 10))
         self.empty_state = make_empty_state(frame, "No devices yet. Run a scan in Discovery.")
         self.empty_state.place(relx=0.5, rely=0.5, anchor="center")
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.refresh_action_buttons())
 
     # compact log of recent admin actions
     def build_log(self):
@@ -175,6 +180,30 @@ class AdminTab(BaseTab):
                 self.table.selection_set(selected[0])
         else:
             self.empty_state.place(relx=0.5, rely=0.5, anchor="center")
+        self.refresh_action_buttons()
+
+    # updates the whitelist, block and limit buttons to show the selected device's state
+    def refresh_action_buttons(self):
+        selection = self.table.selection()
+        device = self.row_devices.get(selection[0]) if selection else None
+        policy = self.policies.get(device.get("mac"), {}) if device else {}
+        trusted = policy.get("trusted")
+        blocked = policy.get("blocked")
+        limit = policy.get("rate_limit_kbps") or 0
+        self.whitelist_button.configure(text="Whitelisted" if trusted else "Whitelist",
+                                        fg_color=TRUSTED_COLOR if trusted else self.default_button_color)
+        self.block_button.configure(text="Blocked" if blocked else "Block",
+                                    fg_color=BLOCKED_COLOR if blocked else self.default_button_color)
+        self.limit_button.configure(text=f"Limited ({limit} kbps)" if limit else "Limit",
+                                    fg_color=LIMITED_COLOR if limit else self.default_button_color)
+
+    # shows a small dropdown of follow-up actions just below a button
+    def popup_menu(self, button, items):
+        from tkinter import Menu
+        menu = Menu(self, tearoff=0)
+        for text, command in items:
+            menu.add_command(label=text, command=command)
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
 
     # fills the recent-actions log, newest first
     def fill_log(self, actions):
@@ -206,39 +235,55 @@ class AdminTab(BaseTab):
         db.log_action("rename", device["mac"], device["ip"], f"named '{name.strip()}'")
         self.after_change(f"Renamed {device['ip']}")
 
-    # whitelists or un-whitelists the selected device
-    def toggle_trusted(self):
+    # whitelists the device, or offers to remove it when it is already whitelisted
+    def on_whitelist(self):
         device = self.selected()
         if not device or not self.require_mac(device):
             return
-        now_trusted = not self.policies.get(device["mac"], {}).get("trusted")
-        db.set_trusted(device["mac"], now_trusted)
-        db.log_action("whitelist", device["mac"], device["ip"], "added" if now_trusted else "removed")
-        self.after_change(f"{'Whitelisted' if now_trusted else 'Un-whitelisted'} {device['ip']}")
+        if self.policies.get(device["mac"], {}).get("trusted"):
+            self.popup_menu(self.whitelist_button,
+                            [("Remove from whitelist", lambda: self.set_whitelist(device, False))])
+        else:
+            self.set_whitelist(device, True)
 
-    # terminates the selected device's connection
-    def block_selected(self):
+    # stores the whitelist flag by mac and refreshes the views
+    def set_whitelist(self, device, trusted):
+        db.set_trusted(device["mac"], trusted)
+        db.log_action("whitelist", device["mac"], device["ip"], "added" if trusted else "removed")
+        self.after_change(f"{'Whitelisted' if trusted else 'Un-whitelisted'} {device['ip']}")
+
+    # blocks the device, or offers to unblock it when it is already blocked
+    def on_block(self):
         device = self.selected()
         if not device or not self.require_mac(device):
             return
-        self.run_enforcement(device, "block",
-                             lambda enf: enf.block(device["ip"], device["mac"]),
-                             set_blocked=True, note="connection terminated")
+        if self.policies.get(device["mac"], {}).get("blocked"):
+            self.popup_menu(self.block_button, [("Unblock", lambda: self.do_unblock(device))])
+        else:
+            self.run_enforcement(device, "block",
+                                 lambda enf: enf.block(device["ip"], device["mac"]),
+                                 set_blocked=True, note="connection terminated")
 
     # restores a blocked device
-    def unblock_selected(self):
-        device = self.selected()
-        if not device or not self.require_mac(device):
-            return
+    def do_unblock(self, device):
         self.run_enforcement(device, "unblock",
                              lambda enf: enf.restore(device["ip"]),
                              set_blocked=False, set_limit=0, note="connection restored")
 
-    # caps the selected device's bandwidth to a value the admin types in
-    def limit_selected(self):
+    # limits the device, or offers to change or clear the limit when one is set
+    def on_limit(self):
         device = self.selected()
         if not device or not self.require_mac(device):
             return
+        if self.policies.get(device["mac"], {}).get("rate_limit_kbps"):
+            self.popup_menu(self.limit_button,
+                            [("Change limit...", lambda: self.prompt_limit(device)),
+                             ("Clear limit", lambda: self.do_clear_limit(device))])
+        else:
+            self.prompt_limit(device)
+
+    # asks for a bandwidth cap in kbps and applies it
+    def prompt_limit(self, device):
         dialog = ctk.CTkInputDialog(text=f"Bandwidth limit for {device['ip']} (kbps):", title="Limit bandwidth")
         raw = dialog.get_input()
         if raw is None:
@@ -254,10 +299,7 @@ class AdminTab(BaseTab):
                              set_limit=kbps, note=f"limited to {kbps} kbps")
 
     # removes a bandwidth limit and stops throttling the device
-    def clear_limit_selected(self):
-        device = self.selected()
-        if not device or not self.require_mac(device):
-            return
+    def do_clear_limit(self, device):
         self.run_enforcement(device, "clear limit",
                              lambda enf: enf.restore(device["ip"]),
                              set_limit=0, note="limit cleared")
