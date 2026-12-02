@@ -4,7 +4,7 @@ from datetime import datetime
 import customtkinter as ctk
 
 from gui.tabs.base_tab import BaseTab
-from gui.widgets import MUTED_TEXT, make_table
+from gui.widgets import MUTED_TEXT, make_empty_state, make_table
 from gui.worker import run_in_background
 from services import db
 
@@ -17,12 +17,25 @@ SCAN_COLUMNS = (
 
 # (column key, heading text, width in pixels) for the devices of the selected scan
 DEVICE_COLUMNS = (
-    ("ip", "IP Address", 130),
-    ("hostname", "Hostname", 220),
-    ("mac", "MAC Address", 150),
-    ("vendor", "Vendor", 240),
-    ("status", "Status", 70),
+    ("ip", "IP Address", 115),
+    ("hostname", "Hostname", 165),
+    ("mac", "MAC Address", 135),
+    ("vendor", "Vendor", 175),
+    ("status", "Status", 65),
+    ("avg_latency", "Avg Latency", 95),
+    ("max_latency", "Max Latency", 95),
+    ("packet_loss", "Packet Loss", 90),
 )
+
+
+# formats a stored latency value as "12.3 ms" or an em dash when absent
+def format_latency(value):
+    return "\u2014" if value is None else f"{value:.1f} ms"
+
+
+# formats a stored packet loss percentage as "0.0%" or an em dash when absent
+def format_loss(value):
+    return "\u2014" if value is None else f"{value:.1f}%"
 
 
 # turns a stored iso timestamp into a readable date, e.g. "Nov 16, 2026  08:05:31 PM"
@@ -51,7 +64,7 @@ class ReportsTab(BaseTab):
     def build_controls(self):
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(fill="x", padx=16, pady=(0, 12))
-        ctk.CTkButton(row, text="Refresh", width=110, command=self.load_history).pack(side="left")
+        ctk.CTkButton(row, text="Refresh", width=110, height=34, command=self.load_history).pack(side="left")
         self.summary_label = ctk.CTkLabel(row, text="Loading history...", text_color=MUTED_TEXT)
         self.summary_label.pack(side="left", padx=12)
 
@@ -59,6 +72,7 @@ class ReportsTab(BaseTab):
     def build_scan_table(self):
         frame, self.scan_table = make_table(self, SCAN_COLUMNS, height=6)
         frame.pack(fill="x", padx=16)
+        self.scan_empty_state = make_empty_state(frame, "No scans saved yet. Run a scan in Discovery first.")
         self.scan_table.bind("<<TreeviewSelect>>", self.load_selected_scan)
 
     # heading and table for the devices of the selected scan
@@ -68,6 +82,8 @@ class ReportsTab(BaseTab):
         self.detail_label.pack(anchor="w", padx=16, pady=(12, 4))
         frame, self.device_table = make_table(self, DEVICE_COLUMNS)
         frame.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+        self.device_empty_state = make_empty_state(frame, "Select a scan to see its devices.")
+        self.device_empty_state.place(relx=0.5, rely=0.5, anchor="center")
 
     # reads saved scans in the background so the window stays responsive
     def load_history(self):
@@ -89,8 +105,10 @@ class ReportsTab(BaseTab):
                                    values=(format_time(scan["scanned_at"]), scan["network"] or "-", scan["device_count"]))
         if not scans:
             self.summary_label.configure(text="No scans saved yet. Run a scan in Discovery first.")
+            self.scan_empty_state.place(relx=0.5, rely=0.5, anchor="center")
             self.clear_details()
             return
+        self.scan_empty_state.place_forget()
         plural = "" if len(scans) == 1 else "s"
         self.summary_label.configure(text=f"{len(scans)} saved scan{plural} (the newest {db.MAX_SCANS} are kept)")
         # stay on a scan the user picked; otherwise follow the newest scan
@@ -103,6 +121,8 @@ class ReportsTab(BaseTab):
     def clear_details(self):
         self.device_table.delete(*self.device_table.get_children())
         self.detail_label.configure(text="Select a scan to see its devices")
+        self.device_empty_state.configure(text="Select a scan to see its devices.")
+        self.device_empty_state.place(relx=0.5, rely=0.5, anchor="center")
 
     # loads the devices of the selected scan in the background
     def load_selected_scan(self, _event=None):
@@ -119,8 +139,24 @@ class ReportsTab(BaseTab):
             return
         self.device_table.delete(*self.device_table.get_children())
         for device in devices:
-            self.device_table.insert("", "end", values=(device["ip"], device["hostname"] or "-", device["mac"] or "-",
-                                                        device["vendor"] or "-", device["status"].upper()))
+            self.device_table.insert(
+                "", "end",
+                values=(
+                    device["ip"],
+                    device["hostname"] or "-",
+                    device["mac"] or "-",
+                    device["vendor"] or "-",
+                    device["status"].upper(),
+                    format_latency(device.get("avg_latency")),
+                    format_latency(device.get("max_latency")),
+                    format_loss(device.get("packet_loss")),
+                ),
+            )
+        if devices:
+            self.device_empty_state.place_forget()
+        else:
+            self.device_empty_state.configure(text="No devices recorded in this scan.")
+            self.device_empty_state.place(relx=0.5, rely=0.5, anchor="center")
         scanned_at = self.scan_table.set(str(scan_id), "scanned_at")
         self.detail_label.configure(text=f"Devices in scan from {scanned_at}")
 
