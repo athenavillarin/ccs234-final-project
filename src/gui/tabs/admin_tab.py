@@ -1,6 +1,7 @@
 # Admin page: manage devices found on the network (rename, whitelist, terminate, limit)
 import customtkinter as ctk
 
+from core import discovery
 from core.enforce import Enforcer, EnforcementError
 from gui.tabs.base_tab import BaseTab
 from gui.widgets import MUTED_TEXT, WARNING_TEXT, make_empty_state, make_table
@@ -36,15 +37,21 @@ class AdminTab(BaseTab):
     def build(self):
         self.policies = {}
         self.row_devices = {}
+        self.scanning = False
         self.build_actions()
         self.build_table()
         self.build_log()
         self.refresh()
+        # the admin console has no discovery page, so it loads the network details itself
+        run_in_background(self, discovery.get_network_info, on_done=self.app.set_network_info,
+                          on_error=lambda _e: None)
 
-    # row of buttons that act on the selected device
+    # scan button on the left, then the buttons that act on the selected device
     def build_actions(self):
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(fill="x", padx=16, pady=(0, 10))
+        self.scan_button = ctk.CTkButton(row, text="Scan network", width=110, command=self.start_scan)
+        self.scan_button.pack(side="left", padx=(0, 12))
         buttons = (
             ("Rename", self.rename_selected),
             ("Whitelist", self.toggle_trusted),
@@ -57,6 +64,45 @@ class AdminTab(BaseTab):
             ctk.CTkButton(row, text=text, width=96, command=command).pack(side="left", padx=(0, 6))
         self.message = ctk.CTkLabel(row, text="", text_color=MUTED_TEXT, anchor="w")
         self.message.pack(side="left", padx=10)
+
+    # scans the network in the background so the admin can manage the devices it finds
+    def start_scan(self):
+        if self.scanning:
+            return
+        self.scanning = True
+        self.scan_button.configure(state="disabled", text="Scanning...")
+        self.show_message("Scanning network...")
+        network = self.app.network_info["network"] if self.app.network_info else None
+        run_in_background(self, discovery.scan_network, network,
+                          on_done=self.scan_done, on_error=self.scan_failed)
+
+    # shares the scan results, stores them, and refreshes the table
+    def scan_done(self, result):
+        devices, method = result
+        self.finish_scan()
+        self.app.set_scan_method(method)
+        self.app.update_devices(devices)
+        network = str(self.app.network_info["network"]) if self.app.network_info else ""
+        run_in_background(self, db.record_scan, devices, network,
+                          on_done=self.scan_saved, on_error=lambda _e: None)
+        self.show_message(f"Found {len(devices)} devices ({method})")
+
+    # notes any new devices once the scan is stored
+    def scan_saved(self, new_devices):
+        self.refresh()
+        if new_devices:
+            plural = "" if len(new_devices) == 1 else "s"
+            self.show_message(f"{len(new_devices)} new device{plural} found")
+
+    # shows a failed scan without crashing the console
+    def scan_failed(self, error):
+        self.finish_scan()
+        self.show_message(f"Scan failed: {error}", warn=True)
+
+    # re-enables the scan button after a scan ends
+    def finish_scan(self):
+        self.scanning = False
+        self.scan_button.configure(state="normal", text="Scan network")
 
     # table of devices from the latest scan
     def build_table(self):

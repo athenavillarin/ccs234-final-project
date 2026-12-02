@@ -37,9 +37,12 @@ Admin/user: login with admin and viewer roles, a graphical network map (router i
 
 ## Roles and device control
 
-On first launch the app asks you to create an **admin** account. After that, the login screen offers **admin** sign-in (full control) or **Continue as viewer** (read-only: the map and monitoring pages, no Admin page).
+On first launch the app asks you to create an **admin** account. After that, the login screen offers **admin** sign-in or **Continue as viewer**.
 
-The **Admin** page can rename a device, whitelist it, terminate its connection, or limit its bandwidth. Terminate and limit work by ARP spoofing on the local network, so they need **administrator rights and Npcap** (the same as ARP scanning). They only act on devices on your own subnet and refuse the router and this machine; closing the app restores every device.
+- **Viewer** is the full experience: the graphical network map plus every monitoring and analysis page (dashboard, discovery, connectivity, port scan, monitor, capture, security, reports). It has no control actions.
+- **Admin** is a lean control console: a single page that scans the network and manages the devices it finds.
+
+The **Admin** page can scan, rename a device, whitelist it, terminate its connection, or limit its bandwidth. Terminate and limit work by ARP spoofing on the local network, so they need **administrator rights and Npcap** (the same as ARP scanning). They only act on devices on your own subnet and refuse the router and this machine; closing the app restores every device.
 
 > Only use the terminate and bandwidth-limit controls on a network you administer and on devices you are authorized to test. On a stock ISP router (no SSH) this is the host-side method; the equivalent on a router you control is its parental-control / QoS settings.
 

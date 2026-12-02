@@ -80,11 +80,14 @@ class App(ctk.CTk):
         self.login_frame = LoginFrame(self, self.on_login)
         self.login_frame.pack(fill="both", expand=True)
 
-    # the sidebar groups and pages this role may see (admin-only pages hidden from viewers)
+    # the pages this role sees: admin gets only the control page, the viewer gets everything else
     def visible_groups(self):
         groups = []
         for group, tab_classes in GROUPS:
-            allowed = [tc for tc in tab_classes if self.role == "admin" or not getattr(tc, "admin_only", False)]
+            if self.role == "admin":
+                allowed = [tc for tc in tab_classes if getattr(tc, "admin_only", False)]
+            else:
+                allowed = [tc for tc in tab_classes if not getattr(tc, "admin_only", False)]
             if allowed:
                 groups.append((group, allowed))
         return groups
