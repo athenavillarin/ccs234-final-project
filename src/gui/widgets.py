@@ -58,7 +58,7 @@ def style_tables(widget):
     style.map(f"{TABLE_STYLE}.Heading", background=[("active", heading)])
 
 
-# builds a table with a scrollbar inside a card; columns are (key, heading, width)
+# builds a table with scrollbars inside a card; columns are (key, heading, width)
 # returns (frame, table) so the caller decides where the frame is placed
 def make_table(parent, columns, height=10):
     style_tables(parent)
@@ -66,13 +66,20 @@ def make_table(parent, columns, height=10):
     # ttk treeview is used because customtkinter has no table widget
     table = ttk.Treeview(frame, columns=[key for key, _, _ in columns], show="headings",
                          style=TABLE_STYLE, height=height)
+    last_key = columns[-1][0]
     for key, heading, width in columns:
         table.heading(key, text=heading, anchor="w")
-        table.column(key, width=width, minwidth=60, anchor="w")
-    scrollbar = ctk.CTkScrollbar(frame, command=table.yview)
-    table.configure(yscrollcommand=scrollbar.set)
-    table.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
-    scrollbar.pack(side="right", fill="y", pady=8)
+        # keep each column at least its own width so text is never squeezed out of view;
+        # only the last column grows to fill a wide window, the rest reach via the scrollbar
+        table.column(key, width=width, minwidth=width, anchor="w", stretch=(key == last_key))
+    yscroll = ctk.CTkScrollbar(frame, command=table.yview)
+    xscroll = ctk.CTkScrollbar(frame, orientation="horizontal", command=table.xview)
+    table.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+    table.grid(row=0, column=0, sticky="nsew", padx=(8, 0), pady=(8, 0))
+    yscroll.grid(row=0, column=1, sticky="ns", pady=(8, 0))
+    xscroll.grid(row=1, column=0, sticky="ew", padx=(8, 0))
+    frame.grid_rowconfigure(0, weight=1)
+    frame.grid_columnconfigure(0, weight=1)
     return frame, table
 
 
