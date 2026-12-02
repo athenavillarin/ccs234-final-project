@@ -26,7 +26,7 @@ LOG_COLUMNS = (
     ("detail", "Detail", 320),
 )
 
-# button colors that mark a whitelisted, blocked or limited device, matching the map
+# button colors that mark a whitelisted, blocked or limited device
 TRUSTED_COLOR = "#2E9E5B"
 BLOCKED_COLOR = "#C0392B"
 LIMITED_COLOR = "#E0A106"
@@ -197,7 +197,7 @@ class AdminTab(BaseTab):
         self.limit_button.configure(text=f"Limited ({limit} kbps)" if limit else "Limit",
                                     fg_color=LIMITED_COLOR if limit else self.default_button_color)
 
-    # shows a small dropdown of follow-up actions just below a button, themed to match the app
+    # shows a small dropdown of follow-up actions just below a button
     def popup_menu(self, button, items):
         from tkinter import Menu
         menu = Menu(self, tearoff=0, bd=0, relief="flat", font=("Segoe UI", 10),
