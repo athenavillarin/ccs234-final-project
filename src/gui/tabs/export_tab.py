@@ -1,6 +1,7 @@
 # Reports page: saves txt, csv and pdf reports of the latest scan and emails them
 import os
 from datetime import datetime
+from pathlib import Path
 
 import customtkinter as ctk
 
@@ -73,6 +74,8 @@ class ExportTab(BaseTab):
         self.working = False
         self.files_saved = 0
         self.row_number = 0
+        # last folder the user saved to, reused as the starting point of the next save
+        self.last_folder = None
         self.build_cards()
         self.build_controls()
         self.build_table()
@@ -192,11 +195,19 @@ class ExportTab(BaseTab):
             self.say("Email is not set up. Open Settings to enter your email account.")
             return
 
+        # emailed copies go to the default folder; a plain save lets the user pick where
+        if send:
+            folder = reports_folder()
+        else:
+            folder = self.ask_folder()
+            if folder is None:
+                self.say("Cancelled.")
+                return
+
         self.working = True
         self.set_buttons("disabled")
         self.say("Working...")
         self.app.set_status("Sending reports..." if send else "Generating reports...")
-        folder = reports_folder()
         if send:
             run_in_background(self, email_reports, devices, formats, folder, to or None,
                               on_done=lambda result: self.show_done(result, to or config.ALERT_EMAIL_TO),
@@ -235,9 +246,20 @@ class ExportTab(BaseTab):
         self.working = False
         self.set_buttons("normal")
 
+    # asks where to save the reports, starting at the last used or default folder; None if cancelled
+    def ask_folder(self):
+        from tkinter import filedialog
+        start = self.last_folder or reports_folder()
+        start.mkdir(parents=True, exist_ok=True)
+        chosen = filedialog.askdirectory(initialdir=str(start), title="Save reports to")
+        if not chosen:
+            return None
+        self.last_folder = Path(chosen)
+        return self.last_folder
+
     # opens the reports folder in the file explorer (windows only)
     def open_folder(self):
-        folder = reports_folder()
+        folder = self.last_folder or reports_folder()
         folder.mkdir(parents=True, exist_ok=True)
         try:
             os.startfile(folder)
