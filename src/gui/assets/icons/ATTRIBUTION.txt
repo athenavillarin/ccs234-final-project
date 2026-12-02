@@ -1,0 +1,5 @@
+Device icons on the network map are from Material Design Icons
+(https://pictogrammers.com/library/mdi/), licensed under the Apache License 2.0.
+
+Icons used: router-network, monitor, cellphone, laptop.
+They were rasterized to PNG and are recolored to the status color at runtime.

@@ -1,14 +1,19 @@
 # Network Map page: the router in the center with each device connected around it
 import math
 import tkinter as tk
+from pathlib import Path
 
 import customtkinter as ctk
+from PIL import Image, ImageTk
 
 from core import discovery
 from gui.tabs.base_tab import BaseTab
 from gui.widgets import CARD_BG, MUTED_TEXT, make_card, pick
 from gui.worker import run_in_background
 from services import db
+
+# device icons (Material Design Icons, Apache-2.0) tinted to the status color at runtime
+ICON_DIR = Path(__file__).resolve().parents[1] / "assets" / "icons"
 
 # node fill colors by state; chosen to read on both light and dark canvases
 COLOR_ROUTER = "#1F6AA5"
@@ -21,8 +26,11 @@ NODE_RADIUS = 24
 ROUTER_RADIUS = 30
 
 # vendor/hostname hints that mark a device as a phone rather than a computer
-PHONE_HINTS = ("apple", "iphone", "ipad", "samsung", "galaxy", "xiaomi", "redmi", "huawei", "honor",
+PHONE_HINTS = ("iphone", "ipad", "samsung", "galaxy", "xiaomi", "redmi", "huawei", "honor",
                "oppo", "vivo", "oneplus", "realme", "pixel", "android", "mobile", "infinix", "tecno", "nokia")
+# hostname/vendor hints that mark a device as a laptop
+LAPTOP_HINTS = ("macbook", "laptop", "notebook", "thinkpad", "ideapad", "vivobook", "zenbook",
+                "latitude", "inspiron", "probook", "elitebook")
 
 # (color, meaning) pairs drawn in the legend
 LEGEND = (
@@ -46,6 +54,9 @@ class MapTab(BaseTab):
         self.network_info = self.app.network_info
         # maps a drawn node's id to its device dict for click handling
         self.node_hits = []
+        # cached icon alpha masks per kind, and tinted PhotoImages per (kind, color, size)
+        self.icon_masks = {}
+        self.icon_cache = {}
         self.build_canvas()
         if self.network_info is None:
             run_in_background(self, discovery.get_network_info,
@@ -138,44 +149,51 @@ class MapTab(BaseTab):
         canvas.create_line(x1, y1, x2, y2, fill=COLOR_BLOCKED if blocked else pick(("#C2CAD3", "#3A3B3E")),
                            width=2, dash=(4, 3) if blocked else None)
 
-    # guesses whether a device is a phone or a computer from its vendor and hostname
+    # guesses the device type from its vendor and hostname for icon choice
     def device_kind(self, device):
         text = f"{device.get('vendor', '')} {device.get('hostname', '')}".lower()
-        return "phone" if any(hint in text for hint in PHONE_HINTS) else "pc"
+        if any(hint in text for hint in LAPTOP_HINTS):
+            return "laptop"
+        if any(hint in text for hint in PHONE_HINTS):
+            return "phone"
+        return "pc"
 
-    # draws a device-shaped icon with the name above and the ip below; records its hit area
+    # loads an icon's alpha mask once; returns None when the file is missing or unreadable
+    def load_mask(self, kind):
+        if kind not in self.icon_masks:
+            try:
+                self.icon_masks[kind] = Image.open(ICON_DIR / f"{kind}.png").convert("RGBA").split()[3]
+            except Exception:
+                self.icon_masks[kind] = None
+        return self.icon_masks[kind]
+
+    # returns a PhotoImage of the icon filled with the status color at the given box size
+    def icon_image(self, kind, color, box):
+        key = (kind, color, box)
+        if key in self.icon_cache:
+            return self.icon_cache[key]
+        mask = self.load_mask(kind)
+        if mask is None:
+            return None
+        rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+        tinted = Image.new("RGBA", (box, box), rgb + (0,))
+        tinted.putalpha(mask.resize((box, box), Image.LANCZOS))
+        photo = ImageTk.PhotoImage(tinted)
+        self.icon_cache[key] = photo
+        return photo
+
+    # draws a device icon with the name above and the ip below; records its hit area
     def draw_node(self, canvas, x, y, size, color, name, subtitle, text_color, device, kind):
-        drawers = {"router": self.icon_router, "phone": self.icon_phone, "pc": self.icon_pc}
-        drawers.get(kind, self.icon_pc)(canvas, x, y, size, color)
+        photo = self.icon_image(kind, color, int(size * 2.2))
+        if photo is not None:
+            canvas.create_image(x, y, image=photo)
+        else:
+            canvas.create_oval(x - size, y - size, x + size, y + size, fill=color, outline="")
         label = name if len(name) <= 16 else name[:15] + "…"
         canvas.create_text(x, y - size - 16, text=label, fill=text_color, font=("Segoe UI", 10, "bold"))
         canvas.create_text(x, y + size + 16, text=subtitle, fill=text_color, font=("Segoe UI", 9))
         if device is not None:
             self.node_hits.append((x, y, size * 1.2, device))
-
-    # monitor icon: screen, neck and base
-    def icon_pc(self, canvas, x, y, s, color):
-        canvas.create_rectangle(x - s, y - s * 0.75, x + s, y + s * 0.3, fill=color, outline="")
-        canvas.create_rectangle(x - s * 0.18, y + s * 0.3, x + s * 0.18, y + s * 0.5, fill=color, outline="")
-        canvas.create_rectangle(x - s * 0.5, y + s * 0.5, x + s * 0.5, y + s * 0.68, fill=color, outline="")
-
-    # phone icon: tall rounded body with a speaker slot and a home dot
-    def icon_phone(self, canvas, x, y, s, color):
-        canvas.create_rectangle(x - s * 0.55, y - s, x + s * 0.55, y + s, fill=color, outline="")
-        canvas.create_line(x - s * 0.15, y - s * 0.78, x + s * 0.15, y - s * 0.78,
-                           fill=self.canvas["bg"], width=2)
-        canvas.create_oval(x - s * 0.08, y + s * 0.72, x + s * 0.08, y + s * 0.88, fill=self.canvas["bg"], outline="")
-
-    # router icon: flat body with two antennas and port lights
-    def icon_router(self, canvas, x, y, s, color):
-        canvas.create_rectangle(x - s, y - s * 0.3, x + s, y + s * 0.45, fill=color, outline="")
-        for dx, tip in ((-0.45, -0.7), (0.45, 0.7)):
-            canvas.create_line(x + s * dx, y - s * 0.3, x + s * (dx + tip * 0.25), y - s, fill=color, width=3)
-            canvas.create_oval(x + s * (dx + tip * 0.25) - 3, y - s - 3,
-                               x + s * (dx + tip * 0.25) + 3, y - s + 3, fill=color, outline="")
-        for i in (-0.5, 0, 0.5):
-            canvas.create_rectangle(x + s * i - s * 0.12, y + s * 0.18, x + s * i + s * 0.12, y + s * 0.3,
-                                    fill=self.canvas["bg"], outline="")
 
     # small color-key in the top-left corner
     def draw_legend(self, canvas, text_color):
