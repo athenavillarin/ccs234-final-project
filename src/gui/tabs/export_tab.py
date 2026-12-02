@@ -138,7 +138,11 @@ class ExportTab(BaseTab):
         if config.SMTP_HOST and config.ALERT_EMAIL_TO:
             self.set_card("email", "Ready", config.ALERT_EMAIL_TO)
         else:
-            self.set_card("email", "Not set up", "Add SMTP settings to .env")
+            self.set_card("email", "Not set up", "Set it up in Settings")
+
+    # the email account was changed in Settings, so refresh the email card
+    def on_settings_saved(self):
+        self.show_cards(self.device_count_after())
 
     # text shown next to the buttons
     def say(self, text):
@@ -185,7 +189,7 @@ class ExportTab(BaseTab):
             return
         to = self.recipient_entry.get().strip()
         if send and not (config.SMTP_HOST and (to or config.ALERT_EMAIL_TO)):
-            self.say("Email is not set up. Add SMTP_HOST and ALERT_EMAIL_TO to the .env file.")
+            self.say("Email is not set up. Open Settings to enter your email account.")
             return
 
         self.working = True
