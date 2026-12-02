@@ -1,6 +1,7 @@
 # main application window: sidebar navigation, page area and status bar
 import customtkinter as ctk
 
+from gui.login import LoginFrame
 from gui.tabs import GROUPS
 from gui.widgets import CARD_BG, MUTED_TEXT, PAGE_BG, SIDEBAR_BG, WARNING_TEXT, make_card
 from utils.system import is_admin
@@ -22,21 +23,74 @@ class App(ctk.CTk):
         self.minsize(950, 600)
         self.configure(fg_color=PAGE_BG)
 
-        # latest device list shared between pages (shared device dict format)
+        # latest device list and network details shared between pages
         self.devices = []
+        self.network_info = None
         self.tabs = {}
         self.nav_buttons = {}
         self.current_tab = None
+        # role of the signed-in user: "admin" sees the control page, "user" is read-only
+        self.role = None
         self.admin = is_admin()
+        # shared enforcer, created by the admin page the first time a device is managed
+        self.enforcer = None
 
+        # sign in first; the main window is built once a role is chosen
+        self.login_frame = LoginFrame(self, self.on_login)
+        self.login_frame.pack(fill="both", expand=True)
+
+    # replaces the login screen with the main window for the chosen role
+    def on_login(self, role):
+        self.role = role
+        self.login_frame.destroy()
         # column 0 is the sidebar, column 1 holds the page above the status bar
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self.build_sidebar()
         self.build_pages()
         self.build_status_bar()
-        self.show_tab(GROUPS[0][1][0].title)
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.show_tab(self.visible_groups()[0][1][0].title)
+        # heal poisoned arp caches and stop the monitor before the window closes
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    # restores every enforced device and stops the monitor, then closes the window
+    def on_close(self):
+        if self.enforcer is not None:
+            self.enforcer.restore_all()
+        self._on_close()
+
+    # opens the admin page focused on a device (used by the map's device popup)
+    def manage_device(self, device):
+        if self.role != "admin" or "Admin" not in self.tabs:
+            return
+        self.show_tab("Admin")
+        self.tabs["Admin"].focus_device(device)
+
+    # ends the session: stops any enforcement, tears down the window and shows the login again
+    def logout(self):
+        if self.enforcer is not None:
+            self.enforcer.restore_all()
+            self.enforcer = None
+        for child in self.winfo_children():
+            child.destroy()
+        self.tabs = {}
+        self.nav_buttons = {}
+        self.current_tab = None
+        self.role = None
+        self.login_frame = LoginFrame(self, self.on_login)
+        self.login_frame.pack(fill="both", expand=True)
+
+    # the pages this role sees: admin gets only the control page, the viewer gets everything else
+    def visible_groups(self):
+        groups = []
+        for group, tab_classes in GROUPS:
+            if self.role == "admin":
+                allowed = [tc for tc in tab_classes if getattr(tc, "admin_only", False)]
+            else:
+                allowed = [tc for tc in tab_classes if not getattr(tc, "admin_only", False)]
+            if allowed:
+                groups.append((group, allowed))
+        return groups
 
     # app name, then one heading per group with a button for each page
     def build_sidebar(self):
@@ -51,7 +105,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(sidebar, text="Performance Analysis System", text_color=MUTED_TEXT,
                      font=ctk.CTkFont(size=12), anchor="w").grid(sticky="ew", padx=20, pady=(0, 8))
 
-        for group, tab_classes in GROUPS:
+        for group, tab_classes in self.visible_groups():
             ctk.CTkLabel(sidebar, text=group.upper(), text_color=MUTED_TEXT, anchor="w",
                          font=ctk.CTkFont(size=11, weight="bold")).grid(sticky="ew", padx=20, pady=(14, 2))
             for tab_class in tab_classes:
@@ -62,11 +116,20 @@ class App(ctk.CTk):
                 button.grid(sticky="ew", padx=12, pady=1)
                 self.nav_buttons[title] = button
 
+        # an empty stretching row pushes the session button to the bottom of the sidebar;
+        # a viewer can jump straight to the admin login, an admin can log out
+        bottom_row = sidebar.grid_size()[1]
+        sidebar.grid_rowconfigure(bottom_row, weight=1)
+        button_text = "Log out" if self.role == "admin" else "Admin login"
+        ctk.CTkButton(sidebar, text=button_text, height=32, corner_radius=6, fg_color="transparent",
+                      border_width=1, hover_color=NAV_HOVER, text_color=NAV_TEXT,
+                      command=self.logout).grid(row=bottom_row + 1, column=0, sticky="ew", padx=12, pady=12)
+
     # creates every page up front so scans keep running while another page is shown
     def build_pages(self):
         self.page_area = ctk.CTkFrame(self, fg_color="transparent")
         self.page_area.grid(row=0, column=1, sticky="nsew", padx=12, pady=(12, 0))
-        for _group, tab_classes in GROUPS:
+        for _group, tab_classes in self.visible_groups():
             for tab_class in tab_classes:
                 self.tabs[tab_class.title] = tab_class(self.page_area, self)
 
@@ -93,7 +156,8 @@ class App(ctk.CTk):
 
     # shows which discovery method the last scan used; the ping sweep is flagged as limited
     def set_scan_method(self, method):
-        admin_text = "Admin: yes" if self.admin else "Admin: no"
+        role_text = "Admin" if self.role == "admin" else "Viewer"
+        admin_text = f"{role_text}  ·  {'Rights: yes' if self.admin else 'Rights: no'}"
         if method is None:
             self.scan_mode_label.configure(text=f"{admin_text}  ·  Not scanned yet", text_color=MUTED_TEXT)
         elif method == "ping sweep":
@@ -107,6 +171,11 @@ class App(ctk.CTk):
     def update_devices(self, devices):
         self.devices = devices
         self.broadcast("on_devices_updated", devices)
+
+    # stores the detected network details (local ip, gateway, range) for pages like the map
+    def set_network_info(self, info):
+        self.network_info = info
+        self.broadcast("on_network_info", info)
 
     # calls method_name(*args) on every page that defines it
     def broadcast(self, method_name, *args):

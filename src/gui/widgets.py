@@ -21,6 +21,14 @@ def highlight_green():
     return "#5BD69A" if ctk.get_appearance_mode() == "Dark" else "#1A7F4B"
 
 
+# resolves a (light, dark) color pair to the one hex color for the current theme;
+# plain tkinter widgets (e.g. Canvas) need a single color, not a customtkinter pair
+def pick(color_pair):
+    if isinstance(color_pair, (tuple, list)):
+        return color_pair[1] if ctk.get_appearance_mode() == "Dark" else color_pair[0]
+    return color_pair
+
+
 # white rounded frame with a thin border, used to group related content
 def make_card(parent, **kwargs):
     return ctk.CTkFrame(parent, fg_color=CARD_BG, border_width=1, border_color=CARD_BORDER,
