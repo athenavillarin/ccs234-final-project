@@ -1,8 +1,0 @@
-﻿IP Address,Hostname,MAC Address,Vendor,Status,Avg Latency (ms),Max Latency (ms),Packet Loss (%),Open Ports,Last Seen
-192.168.1.1,csp3.zte.com.cn,5c:3a:3d:fe:7d:44,zte corporation,up,3.0,9.0,0.0,53;80;443,2026-12-02T14:14:14
-192.168.1.2,tc71,20:e1:5d:a2:2c:d8,TP-Link Systems Inc.,up,1.5,2.0,0.0,443;8443,2026-12-02T14:14:14
-192.168.1.8,,a2:2f:55:11:22:11,Private (randomized MAC),up,238.5,476.0,50.0,,2026-12-02T14:14:16
-192.168.1.11,taebro,04:68:74:b3:32:d2,CLOUD NETWORK TECHNOLOGY SINGAPORE PTE. LTD.,up,15.5,58.0,0.0,80;443,2026-12-02T14:14:14
-192.168.1.14,Meiyano-PC,34:5a:60:48:4a:00,"Micro-Star INTL CO., LTD.",up,0.5,0.5,0.0,135;139;445;8080,2026-12-02T14:14:14
-192.168.1.15,mw325r,c0:25:2f:00:f2:e1,"SHENZHEN MERCURY COMMUNICATION TECHNOLOGIES CO.,LTD.",up,0.5,0.5,0.0,,2026-12-02T14:14:14
-192.168.1.20,,da:75:cd:a4:e9:95,Private (randomized MAC),up,21.75,70.0,0.0,,2026-12-02T14:14:14

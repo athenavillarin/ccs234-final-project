@@ -1,243 +1,170 @@
-# Reports page: saves txt, csv and pdf reports of the latest scan and emails them
-import os
+# Reports page: saved scans and their devices; report export will be added here
 from datetime import datetime
 
 import customtkinter as ctk
 
-from core import stats
 from gui.tabs.base_tab import BaseTab
-from gui.widgets import MUTED_TEXT, make_card, make_empty_state, make_table
+from gui.widgets import MUTED_TEXT, make_empty_state, make_table
 from gui.worker import run_in_background
-from reports import pdf_export, report  # adjust to the folder that holds report.py and pdf_export.py
-from services import notify
-from utils import config
+from services import db
 
-# (column key, heading text, width in pixels) for the activity table
-COLUMNS = (
-    ("time", "Time", 90),
-    ("action", "Action", 110),
-    ("details", "Details", 740),
+# (column key, heading text, width in pixels) for the scan list
+SCAN_COLUMNS = (
+    ("scanned_at", "Date and Time", 220),
+    ("network", "Network", 180),
+    ("device_count", "Devices", 90),
 )
 
-# (card key, label) for the summary cards above the table
-CARDS = (
-    ("devices", "Devices in Report"),
-    ("files", "Reports Saved"),
-    ("email", "Email"),
+# (column key, heading text, width in pixels) for the devices of the selected scan
+DEVICE_COLUMNS = (
+    ("ip", "IP Address", 115),
+    ("hostname", "Hostname", 165),
+    ("mac", "MAC Address", 135),
+    ("vendor", "Vendor", 175),
+    ("status", "Status", 65),
+    ("avg_latency", "Avg Latency", 95),
+    ("max_latency", "Max Latency", 95),
+    ("packet_loss", "Packet Loss", 90),
 )
 
-# (format key, checkbox text)
-FORMATS = (("txt", "TXT"), ("csv", "CSV"), ("pdf", "PDF"))
+
+# formats a stored latency value as "12.3 ms" or an em dash when absent
+def format_latency(value):
+    return "\u2014" if value is None else f"{value:.1f} ms"
 
 
-# all reports are written here, in the project's data folder
-def reports_folder():
-    return config.PROJECT_ROOT / "data" / "reports"
+# formats a stored packet loss percentage as "0.0%" or an em dash when absent
+def format_loss(value):
+    return "\u2014" if value is None else f"{value:.1f}%"
 
 
-# writes the chosen report files, returns (paths, summary); runs in a background thread
-def make_reports(devices, formats, folder):
-    summary = stats.summarize(devices)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    paths = []
-    if "txt" in formats:
-        paths.append(report.write_txt(devices, summary, folder / f"network_report_{stamp}.txt"))
-    if "csv" in formats:
-        paths.append(report.write_csv(devices, folder / f"network_report_{stamp}.csv"))
-    if "pdf" in formats:
-        paths.append(pdf_export.export_pdf(devices, summary, folder / f"network_report_{stamp}.pdf"))
-    return paths, summary
-
-
-# writes the reports, then emails them as attachments; runs in a background thread
-def email_reports(devices, formats, folder, to):
-    paths, summary = make_reports(devices, formats, folder)
-    lines = [f"{label}: {text}" for label, text in report.summary_rows(summary)]
-    body = ("Network report from " + datetime.now().strftime("%Y-%m-%d %H:%M") + "\n\n"
-            + "\n".join(lines) + "\n\nThe full reports are attached.")
+# turns a stored iso timestamp into a readable date, e.g. "Nov 16, 2026  08:05:31 PM"
+def format_time(iso_text):
     try:
-        notify.send_email("Network monitoring report", body, to=to, attachments=paths)
-    except notify.EmailError as error:
-        # the files were still written, so say so instead of only reporting the failure
-        raise notify.EmailError(f"The reports were saved in {folder}, but the email failed: {error}") from None
-    return paths, summary
+        return datetime.fromisoformat(iso_text).strftime("%b %d, %Y  %I:%M:%S %p")
+    except ValueError:
+        return iso_text
 
 
-# generates, saves and emails reports for the devices found by the other pages
+# lists past scans from the local database and the devices found in each
 class ReportsTab(BaseTab):
-    title = "Reports"
-    description = "Generate TXT, CSV and PDF reports and send them by email"
+    title = "History"
+    description = "Saved scans and the devices found in each"
 
-    # builds the cards, controls and activity table
+    # builds the controls, scan list and device list, then loads saved scans
     def build(self):
-        self.working = False
-        self.files_saved = 0
-        self.row_number = 0
-        self.build_cards()
+        # counts history loads so an older, slower load cannot overwrite a newer one
+        self.load_number = 0
         self.build_controls()
-        self.build_table()
-        self.show_cards()
+        self.build_scan_table()
+        self.build_device_table()
+        self.load_history()
 
-    # row of summary cards: devices, reports saved and whether email is set up
-    def build_cards(self):
-        row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(fill="x", padx=16)
-        self.cards = {}
-        for index, (key, label) in enumerate(CARDS):
-            card = make_card(row)
-            card.pack(side="left", fill="x", expand=True, padx=(0 if index == 0 else 8, 0))
-            ctk.CTkLabel(card, text=label, text_color=MUTED_TEXT, font=ctk.CTkFont(size=12)).pack(anchor="w", padx=14, pady=(10, 0))
-            value = ctk.CTkLabel(card, text="-", font=ctk.CTkFont(size=18, weight="bold"))
-            value.pack(anchor="w", padx=14)
-            detail = ctk.CTkLabel(card, text="", text_color=MUTED_TEXT, font=ctk.CTkFont(size=11))
-            detail.pack(anchor="w", padx=14, pady=(0, 10))
-            self.cards[key] = (value, detail)
-
-    # first row: formats and recipient; second row: the three action buttons and a message
+    # refresh button and a summary of how many scans are saved
     def build_controls(self):
-        options = ctk.CTkFrame(self, fg_color="transparent")
-        options.pack(fill="x", padx=16, pady=(12, 0))
-        ctk.CTkLabel(options, text="Formats:", text_color=MUTED_TEXT).pack(side="left")
-        self.format_boxes = {}
-        for key, text in FORMATS:
-            box = ctk.CTkCheckBox(options, text=text, width=70)
-            box.select()
-            box.pack(side="left", padx=(10, 0))
-            self.format_boxes[key] = box
-        self.recipient_entry = ctk.CTkEntry(options, width=300, placeholder_text="Email to (default: ALERT_EMAIL_TO in .env)")
-        self.recipient_entry.pack(side="left", padx=20)
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(0, 12))
+        ctk.CTkButton(row, text="Refresh", width=110, height=34, command=self.load_history).pack(side="left")
+        self.summary_label = ctk.CTkLabel(row, text="Loading history...", text_color=MUTED_TEXT)
+        self.summary_label.pack(side="left", padx=12)
 
-        actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.pack(fill="x", padx=16, pady=12)
-        self.generate_button = ctk.CTkButton(actions, text="Generate Reports", width=150, height=34, command=self.generate)
-        self.generate_button.pack(side="left")
-        self.email_button = ctk.CTkButton(actions, text="Email Reports", width=130, height=34, command=self.email)
-        self.email_button.pack(side="left", padx=8)
-        self.folder_button = ctk.CTkButton(actions, text="Open Folder", width=110, height=34, command=self.open_folder)
-        self.folder_button.pack(side="left")
-        self.message_label = ctk.CTkLabel(actions, text="", text_color=MUTED_TEXT, anchor="w")
-        self.message_label.pack(side="left", padx=12)
+    # table of saved scans, newest first; selecting one shows its devices below
+    def build_scan_table(self):
+        frame, self.scan_table = make_table(self, SCAN_COLUMNS, height=6)
+        frame.pack(fill="x", padx=16)
+        self.scan_empty_state = make_empty_state(frame, "No scans saved yet. Run a scan in Discovery first.")
+        self.scan_table.bind("<<TreeviewSelect>>", self.load_selected_scan)
 
-    # table that lists what was saved or sent, newest first
-    def build_table(self):
-        frame, self.table = make_table(self, COLUMNS)
+    # heading and table for the devices of the selected scan
+    def build_device_table(self):
+        self.detail_label = ctk.CTkLabel(self, text="Select a scan to see its devices",
+                                         font=ctk.CTkFont(size=14, weight="bold"))
+        self.detail_label.pack(anchor="w", padx=16, pady=(12, 4))
+        frame, self.device_table = make_table(self, DEVICE_COLUMNS)
         frame.pack(fill="both", expand=True, padx=16, pady=(0, 12))
-        self.empty_state = make_empty_state(frame, "No reports yet. Run Discovery, then click Generate Reports.")
-        self.empty_state.place(relx=0.5, rely=0.5, anchor="center")
+        self.device_empty_state = make_empty_state(frame, "Select a scan to see its devices.")
+        self.device_empty_state.place(relx=0.5, rely=0.5, anchor="center")
 
-    # sets the big value and small detail text of one card
-    def set_card(self, key, value, detail=""):
-        value_label, detail_label = self.cards[key]
-        value_label.configure(text=value)
-        detail_label.configure(text=detail)
+    # reads saved scans in the background so the window stays responsive
+    def load_history(self):
+        self.load_number += 1
+        load_number = self.load_number
+        run_in_background(self, db.get_history, on_done=lambda scans: self.show_history(load_number, scans),
+                          on_error=self.show_error)
 
-    # refreshes the cards; the email card shows whether the .env settings are filled in
-    def show_cards(self, device_count=None):
-        self.set_card("devices", "-" if device_count is None else str(device_count), "")
-        self.set_card("files", str(self.files_saved), str(reports_folder()))
-        if config.SMTP_HOST and config.ALERT_EMAIL_TO:
-            self.set_card("email", "Ready", config.ALERT_EMAIL_TO)
+    # fills the scan list; the scan id is used as the row id
+    def show_history(self, load_number, scans):
+        if load_number != self.load_number:
+            return
+        rows_before = self.scan_table.get_children()
+        newest_before = rows_before[0] if rows_before else None
+        selected_before = self.scan_table.selection()
+        self.scan_table.delete(*rows_before)
+        for scan in scans:
+            self.scan_table.insert("", "end", iid=str(scan["id"]),
+                                   values=(format_time(scan["scanned_at"]), scan["network"] or "-", scan["device_count"]))
+        if not scans:
+            self.summary_label.configure(text="No scans saved yet. Run a scan in Discovery first.")
+            self.scan_empty_state.place(relx=0.5, rely=0.5, anchor="center")
+            self.clear_details()
+            return
+        self.scan_empty_state.place_forget()
+        plural = "" if len(scans) == 1 else "s"
+        self.summary_label.configure(text=f"{len(scans)} saved scan{plural} (the newest {db.MAX_SCANS} are kept)")
+        # stay on a scan the user picked; otherwise follow the newest scan
+        picked = selected_before[0] if selected_before and selected_before[0] != newest_before else None
+        target = picked if picked and self.scan_table.exists(picked) else str(scans[0]["id"])
+        self.scan_table.selection_set(target)
+        self.scan_table.see(target)
+
+    # empties the device table and resets its heading
+    def clear_details(self):
+        self.device_table.delete(*self.device_table.get_children())
+        self.detail_label.configure(text="Select a scan to see its devices")
+        self.device_empty_state.configure(text="Select a scan to see its devices.")
+        self.device_empty_state.place(relx=0.5, rely=0.5, anchor="center")
+
+    # loads the devices of the selected scan in the background
+    def load_selected_scan(self, _event=None):
+        selection = self.scan_table.selection()
+        if not selection:
+            return
+        scan_id = int(selection[0])
+        run_in_background(self, db.get_scan_devices, scan_id,
+                          on_done=lambda devices: self.show_scan_devices(scan_id, devices), on_error=self.show_error)
+
+    # fills the device table, unless the user already picked a different scan
+    def show_scan_devices(self, scan_id, devices):
+        if self.scan_table.selection() != (str(scan_id),):
+            return
+        self.device_table.delete(*self.device_table.get_children())
+        for device in devices:
+            self.device_table.insert(
+                "", "end",
+                values=(
+                    device["ip"],
+                    device["hostname"] or "-",
+                    device["mac"] or "-",
+                    device["vendor"] or "-",
+                    device["status"].upper(),
+                    format_latency(device.get("avg_latency")),
+                    format_latency(device.get("max_latency")),
+                    format_loss(device.get("packet_loss")),
+                ),
+            )
+        if devices:
+            self.device_empty_state.place_forget()
         else:
-            self.set_card("email", "Not set up", "Add SMTP settings to .env")
+            self.device_empty_state.configure(text="No devices recorded in this scan.")
+            self.device_empty_state.place(relx=0.5, rely=0.5, anchor="center")
+        scanned_at = self.scan_table.set(str(scan_id), "scanned_at")
+        self.detail_label.configure(text=f"Devices in scan from {scanned_at}")
 
-    # text shown next to the buttons
-    def say(self, text):
-        self.message_label.configure(text=text)
+    # called by the app after the discovery tab stores a scan
+    def on_scan_saved(self):
+        self.load_history()
 
-    # adds one line to the activity table, newest on top
-    def log(self, action, details):
-        self.row_number += 1
-        self.table.insert("", 0, iid=str(self.row_number),
-                          values=(datetime.now().strftime("%H:%M:%S"), action, details))
-        self.empty_state.place_forget()
-
-    # the formats whose checkbox is ticked
-    def selected_formats(self):
-        return [key for key, box in self.format_boxes.items() if box.get()]
-
-    # enables or disables the buttons while a job runs
-    def set_buttons(self, state):
-        for button in (self.generate_button, self.email_button):
-            button.configure(state=state)
-
-    # save the reports only
-    def generate(self):
-        self.start(send=False)
-
-    # save the reports and email them
-    def email(self):
-        self.start(send=True)
-
-    # checks the inputs and runs the job in a background thread (the pdf can take a moment)
-    def start(self, send):
-        if self.working:
-            return
-        # a copy, so a scan finishing mid-report cannot change the numbers halfway through
-        devices = [dict(device) for device in getattr(self.app, "devices", [])]
-        self.show_cards(len(devices) or None)
-        if not devices:
-            self.say("No devices yet. Run Discovery first.")
-            self.app.set_status("Reports need devices: run Discovery first")
-            return
-        formats = self.selected_formats()
-        if not formats:
-            self.say("Tick at least one format.")
-            return
-        to = self.recipient_entry.get().strip()
-        if send and not (config.SMTP_HOST and (to or config.ALERT_EMAIL_TO)):
-            self.say("Email is not set up. Add SMTP_HOST and ALERT_EMAIL_TO to the .env file.")
-            return
-
-        self.working = True
-        self.set_buttons("disabled")
-        self.say("Working...")
-        self.app.set_status("Sending reports..." if send else "Generating reports...")
-        folder = reports_folder()
-        if send:
-            run_in_background(self, email_reports, devices, formats, folder, to or None,
-                              on_done=lambda result: self.show_done(result, to or config.ALERT_EMAIL_TO),
-                              on_error=self.show_error)
-        else:
-            run_in_background(self, make_reports, devices, formats, folder,
-                              on_done=lambda result: self.show_done(result, ""), on_error=self.show_error)
-
-    # lists the saved files (and the email, if one was sent)
-    def show_done(self, result, emailed_to):
-        paths, _summary = result
-        self.finish()
-        for path in paths:
-            self.log("Saved", str(path))
-        self.files_saved += len(paths)
-        if emailed_to:
-            self.log("Emailed", f"{len(paths)} files sent to {emailed_to}")
-        self.show_cards(self.device_count_after())
-        text = f"Saved {len(paths)} reports" + (f" and emailed them to {emailed_to}" if emailed_to else "")
-        self.say(text)
-        self.app.set_status(text)
-
-    # device count for the card after a job: whatever the app holds right now
-    def device_count_after(self):
-        return len(getattr(self.app, "devices", [])) or None
-
-    # shows a failed job without crashing the app
+    # shows a database error without crashing the app
     def show_error(self, error):
-        self.finish()
-        self.log("Failed", str(error))
-        self.say(f"Failed: {error}")
-        self.app.set_status("Report job failed")
-
-    # puts the buttons back after a job ends
-    def finish(self):
-        self.working = False
-        self.set_buttons("normal")
-
-    # opens the reports folder in the file explorer (windows only)
-    def open_folder(self):
-        folder = reports_folder()
-        folder.mkdir(parents=True, exist_ok=True)
-        try:
-            os.startfile(folder)
-        except (AttributeError, OSError) as error:
-            self.say(f"Could not open the folder: {error}")
-            return
-        self.app.set_status(f"Reports folder: {folder}")
+        self.summary_label.configure(text=f"Could not load history: {error}")
+        self.clear_details()
