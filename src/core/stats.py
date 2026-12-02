@@ -1,6 +1,3 @@
-# network statistics and health score
-
-
 # returns summary stats (counts, average/max latency, loss) for a device list
 def summarize(devices):
     raise NotImplementedError
