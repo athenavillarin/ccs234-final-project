@@ -4,7 +4,7 @@ import customtkinter as ctk
 from core import discovery
 from core.enforce import Enforcer, EnforcementError
 from gui.tabs.base_tab import BaseTab
-from gui.widgets import MUTED_TEXT, WARNING_TEXT, make_empty_state, make_table
+from gui.widgets import CARD_BG, MUTED_TEXT, WARNING_TEXT, make_empty_state, make_table, pick
 from gui.worker import run_in_background
 from services import db
 
@@ -197,10 +197,12 @@ class AdminTab(BaseTab):
         self.limit_button.configure(text=f"Limited ({limit} kbps)" if limit else "Limit",
                                     fg_color=LIMITED_COLOR if limit else self.default_button_color)
 
-    # shows a small dropdown of follow-up actions just below a button
+    # shows a small dropdown of follow-up actions just below a button, themed to match the app
     def popup_menu(self, button, items):
         from tkinter import Menu
-        menu = Menu(self, tearoff=0)
+        menu = Menu(self, tearoff=0, bd=0, relief="flat", font=("Segoe UI", 10),
+                    bg=pick(CARD_BG), fg=pick(MUTED_TEXT),
+                    activebackground="#1F6AA5", activeforeground="#FFFFFF")
         for text, command in items:
             menu.add_command(label=text, command=command)
         menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
@@ -242,7 +244,7 @@ class AdminTab(BaseTab):
             return
         if self.policies.get(device["mac"], {}).get("trusted"):
             self.popup_menu(self.whitelist_button,
-                            [("Remove from whitelist", lambda: self.set_whitelist(device, False))])
+                            [("Remove", lambda: self.set_whitelist(device, False))])
         else:
             self.set_whitelist(device, True)
 
