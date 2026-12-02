@@ -48,8 +48,8 @@ def format_time(iso_text):
 
 # lists past scans from the local database and the devices found in each
 class ReportsTab(BaseTab):
-    title = "Reports"
-    description = "Saved scans and diagnostic reports"
+    title = "History"
+    description = "Saved scans and the devices found in each"
 
     # builds the controls, scan list and device list, then loads saved scans
     def build(self):
