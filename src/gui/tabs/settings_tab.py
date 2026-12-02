@@ -54,7 +54,6 @@ class SettingsTab(BaseTab):
         self.message = ctk.CTkLabel(actions, text="", text_color=MUTED_TEXT, anchor="w")
         self.message.pack(side="left", padx=10)
 
-    # the trimmed value typed into one field
     def value(self, key):
         return self.entries[key].get().strip()
 
@@ -99,17 +98,14 @@ class SettingsTab(BaseTab):
                           "This is a test from the network monitoring app. Email is set up.",
                           recipient, on_done=lambda _r: self.test_done(recipient), on_error=self.test_failed)
 
-    # test email sent
     def test_done(self, recipient):
         self.finish_test()
         self.say(f"Test email sent to {recipient}.")
 
-    # test email failed
     def test_failed(self, error):
         self.finish_test()
         self.say(f"Could not send: {error}", warn=True)
 
-    # puts the test button back after an attempt
     def finish_test(self):
         self.testing = False
         self.test_button.configure(state="normal", text="Send test email")
