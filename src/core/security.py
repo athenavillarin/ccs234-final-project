@@ -51,7 +51,7 @@ def port_severity(port):
 def unreachable(device):
     message = "Host unreachable. Check if host is online or if firewall is blocking it."
     if device.get("last_seen"):
-        message += f"Last seen {device['last_seen']}."
+        message += f" Last seen {device['last_seen']}."
     return [issue("medium", device, message)]
 
 #packet loss and latency for devices
@@ -81,7 +81,7 @@ def unknown_vendor(devices):
         return[]
     shown = ", ". join(unknown[:5]) + (", ..." if len(unknown) > 5 else "")
     plural = "s" if len(unknown) != 1 else ""
-    text = (f"{len(unknown)} device{plural} could not not be identified ({shown}). Check each one that is in the network" )
+    text = (f"{len(unknown)} device{plural} could not be identified ({shown}). Check each one that is in the network" )
     return [{"severity": "low", "ip": unknown[0], "device": "", "text": text, "message": text}]
 
 #return findings such as dicts with severity, ip and message. Important/serious ones take priority

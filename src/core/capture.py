@@ -45,7 +45,7 @@ def port_protocol(layer, fallback):
 
 def summarize_packet(pkt):
     from scapy.all import ARP, DNS, Ether, ICMP, IP, IPv6, TCP, UDP
-    when = datetime.fromtimestamp(float(pkt.time)).strftime("%H:%M:%S.%f")[:3]
+    when = datetime.fromtimestamp(float(pkt.time)).strftime("%H:%M:%S.%f")[:-3]
     src = dst = info = ""
     protocol = "Other"
     
@@ -75,9 +75,9 @@ def summarize_packet(pkt):
         elif pkt.haslayer(UDP):
             udp = pkt[UDP]
             protocol = port_protocol(udp, "UDP")
-            info = f"{udp.sport} -> {udp.port}"
+            info = f"{udp.sport} -> {udp.dport}"
         elif pkt.haslayer(ICMP):
-            icmp = pkt(ICMP)
+            icmp = pkt[ICMP]
             protocol = "ICMP"
             info = ICMP_TYPES.get(icmp.type, f"Type {icmp.type}")
     
