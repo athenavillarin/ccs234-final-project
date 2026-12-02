@@ -10,11 +10,16 @@ SUMMARY_LABELS = {
     "total": "Total devices",
     "up": "Devices up",
     "down": "Devices down",
+    "total_devices": "Total devices",
+    "online_count": "Devices online",
+    "offline_count": "Devices offline",
     "avg_latency": "Average latency (ms)",
     "max_latency": "Maximum latency (ms)",
+    "min_latency": "Minimum latency (ms)",
     "avg_packet_loss": "Average packet loss (%)",
     "packet_loss": "Packet loss (%)",
     "health_score": "Health score (0-100)",
+    "health_label": "Health rating",
 }
 
 # (device key, heading) for the device table; the pdf report uses the same columns
