@@ -55,9 +55,16 @@ class App(ctk.CTk):
 
     # restores every enforced device and stops the monitor, then closes the window
     def on_close(self):
+        self.clear_whitelist_enforcement()
         if self.enforcer is not None:
             self.enforcer.restore_all()
         self._on_close()
+
+    # drops any whitelist-enforcement blocks so no device stays marked blocked after this session
+    def clear_whitelist_enforcement(self):
+        admin = self.tabs.get("Admin")
+        if admin is not None and hasattr(admin, "clear_enforcement"):
+            admin.clear_enforcement()
 
     # opens the admin page focused on a device (used by the map's device popup)
     def manage_device(self, device):
@@ -68,6 +75,7 @@ class App(ctk.CTk):
 
     # ends the session: stops any enforcement, tears down the window and shows the login again
     def logout(self):
+        self.clear_whitelist_enforcement()
         if self.enforcer is not None:
             self.enforcer.restore_all()
             self.enforcer = None

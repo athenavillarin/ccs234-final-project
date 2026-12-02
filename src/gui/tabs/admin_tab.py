@@ -43,6 +43,9 @@ class AdminTab(BaseTab):
         self.policies = {}
         self.row_devices = {}
         self.scanning = False
+        # ips blocked by whitelist enforcement, so they can be released when it is turned off
+        self.enforced_ips = set()
+        self.enforce_busy = False
         self.build_actions()
         self.build_table()
         self.build_log()
@@ -64,6 +67,8 @@ class AdminTab(BaseTab):
         self.block_button.pack(side="left", padx=(0, 6))
         self.limit_button = ctk.CTkButton(row, text="Limit", width=140, command=self.on_limit)
         self.limit_button.pack(side="left", padx=(0, 6))
+        self.enforce_switch = ctk.CTkSwitch(row, text="Enforce whitelist", command=self.toggle_enforcement)
+        self.enforce_switch.pack(side="left", padx=(12, 6))
         self.message = ctk.CTkLabel(row, text="", text_color=MUTED_TEXT, anchor="w")
         self.message.pack(side="left", padx=10)
         # the normal button color, kept so an active button can be reset
@@ -97,6 +102,9 @@ class AdminTab(BaseTab):
         if new_devices:
             plural = "" if len(new_devices) == 1 else "s"
             self.show_message(f"{len(new_devices)} new device{plural} found")
+        # a scan can surface devices that the active whitelist should block
+        if self.enforcing():
+            self.apply_whitelist_enforcement()
 
     # shows a failed scan without crashing the console
     def scan_failed(self, error):
@@ -252,7 +260,11 @@ class AdminTab(BaseTab):
     def set_whitelist(self, device, trusted):
         db.set_trusted(device["mac"], trusted)
         db.log_action("whitelist", device["mac"], device["ip"], "added" if trusted else "removed")
-        self.after_change(f"{'Whitelisted' if trusted else 'Un-whitelisted'} {device['ip']}")
+        # with enforcement on, a trust change means this device must be blocked or released
+        if self.enforcing():
+            self.apply_whitelist_enforcement()
+        else:
+            self.after_change(f"{'Whitelisted' if trusted else 'Un-whitelisted'} {device['ip']}")
 
     # blocks the device, or offers to unblock it when it is already blocked
     def on_block(self):
@@ -305,6 +317,86 @@ class AdminTab(BaseTab):
         self.run_enforcement(device, "clear limit",
                              lambda enf: enf.restore(device["ip"]),
                              set_limit=0, note="limit cleared")
+
+    # --- whitelist enforcement ---------------------------------------------
+
+    # True while the enforce-whitelist switch is on
+    def enforcing(self):
+        return bool(self.enforce_switch.get())
+
+    # blocks everything not whitelisted when turned on, releases those blocks when turned off
+    def toggle_enforcement(self):
+        if self.enforcing():
+            self.apply_whitelist_enforcement()
+        else:
+            self.stop_whitelist_enforcement()
+
+    # blocks each non-whitelisted device and releases any that became whitelisted
+    def apply_whitelist_enforcement(self):
+        if self.enforce_busy:
+            return
+        try:
+            enforcer = self.enforcer()
+        except EnforcementError as error:
+            self.enforce_switch.deselect()
+            return self.show_message(str(error), warn=True)
+        self.enforce_busy = True
+        self.show_message("Applying whitelist...")
+        run_in_background(self, self.enforce_work, enforcer,
+                          on_done=self.enforce_done, on_error=self.enforce_error)
+
+    # blocks non-whitelisted devices and frees whitelisted ones, using fresh policy from the db
+    def enforce_work(self, enforcer):
+        policies = db.get_all_policies()
+        blocked = 0
+        for device in list(self.app.devices):
+            ip, mac = device["ip"], device.get("mac")
+            if not mac:
+                continue
+            policy = policies.get(mac, {})
+            if policy.get("trusted"):
+                if ip in self.enforced_ips:
+                    enforcer.restore(ip)
+                    db.set_blocked(mac, False)
+                    self.enforced_ips.discard(ip)
+                continue
+            if ip in self.enforced_ips or policy.get("blocked"):
+                continue
+            try:
+                enforcer.block(ip, mac)
+            except EnforcementError:
+                continue
+            db.set_blocked(mac, True)
+            db.log_action("whitelist-block", mac, ip, "blocked, not whitelisted")
+            self.enforced_ips.add(ip)
+            blocked += 1
+        return blocked
+
+    def enforce_done(self, blocked):
+        self.enforce_busy = False
+        self.after_change(f"Whitelist on: {len(self.enforced_ips)} blocked")
+
+    def enforce_error(self, error):
+        self.enforce_busy = False
+        self.show_message(f"Enforcement failed: {error}", warn=True)
+
+    # releases every device blocked by enforcement and clears the switch state
+    def stop_whitelist_enforcement(self):
+        run_in_background(self, self.clear_enforcement,
+                          on_done=lambda _r: self.after_change("Whitelist enforcement off"),
+                          on_error=self.enforce_error)
+
+    # restores the enforcement blocks and clears their blocked flag; safe to call on shutdown
+    def clear_enforcement(self):
+        enforcer = self.app.enforcer
+        for ip in list(self.enforced_ips):
+            if enforcer is not None:
+                enforcer.restore(ip)
+            device = self.row_devices.get(ip)
+            mac = device.get("mac") if device else None
+            if mac:
+                db.set_blocked(mac, False)
+        self.enforced_ips.clear()
 
     # --- helpers -----------------------------------------------------------
 
