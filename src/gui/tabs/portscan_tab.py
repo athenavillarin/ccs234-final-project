@@ -14,7 +14,7 @@ COLUMNS = (
     ("hostname", "Hostname", 200),
     ("port", "Port", 70),
     ("service", "Service", 110),
-    ("risk", "Risk Note", 430),
+    ("risk", "Risk Note", 480),
 )
 
 # (card key, label) for the summary cards above the table
