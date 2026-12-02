@@ -116,10 +116,12 @@ class App(ctk.CTk):
                 button.grid(sticky="ew", padx=12, pady=1)
                 self.nav_buttons[title] = button
 
-        # an empty stretching row pushes the log out button to the bottom of the sidebar
+        # an empty stretching row pushes the session button to the bottom of the sidebar;
+        # a viewer can jump straight to the admin login, an admin can log out
         bottom_row = sidebar.grid_size()[1]
         sidebar.grid_rowconfigure(bottom_row, weight=1)
-        ctk.CTkButton(sidebar, text="Log out", height=32, corner_radius=6, fg_color="transparent",
+        button_text = "Log out" if self.role == "admin" else "Log in as admin"
+        ctk.CTkButton(sidebar, text=button_text, height=32, corner_radius=6, fg_color="transparent",
                       border_width=1, hover_color=NAV_HOVER, text_color=NAV_TEXT,
                       command=self.logout).grid(row=bottom_row + 1, column=0, sticky="ew", padx=12, pady=12)
 
